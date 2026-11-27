@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LA HOOPS</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#000}
+body{display:flex;flex-direction:column;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff}
+
+/* ===== PART 1: SCOREBOARD (top) ===== */
+#ticker{flex:none;height:84px;background:#0a0a0a;border-bottom:1px solid #222}
+#bar{display:flex;align-items:stretch;height:100%;padding:5px 4px;gap:4px}
+button{flex:none;width:20px;background:#181818;color:#E8D3C4;border:1px solid #333;border-radius:4px;font-size:18px;cursor:pointer}
+#board{position:relative;flex:1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+#board::-webkit-scrollbar{display:none}
+.day,.note,.card{border-radius:5px;min-height:0}
+.day{flex:none;width:62px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#E8D3C4;color:#0a0a0a;font-size:9px;font-weight:800;text-transform:uppercase;text-align:center}
+.day small{font-size:9px;font-weight:600;margin-top:3px}
+.note{flex:1 0 160px;overflow:hidden;display:flex;align-items:center;justify-content:center;text-align:center;padding:6px;border:1px dashed #444;color:#aaa;font-size:10px}
+.card{flex:1 0 164px;max-width:300px;display:flex;flex-direction:column;justify-content:center;overflow:hidden;background:#181818;border:1px solid #2c2c2c;padding:3px 7px}
+.card.live{border-color:#e63946}
+.top{display:flex;justify-content:space-between;gap:6px;font-size:9px;font-weight:800;margin-bottom:3px;white-space:nowrap}
+.tag{color:#ff8a3d;overflow:hidden;text-overflow:ellipsis}
+.status{color:#999}
+.live .status{color:#ff4d5a}
+.team{display:flex;align-items:center;gap:6px;height:19px;font-size:11px;color:#ccc}
+.team img{width:15px;height:15px;object-fit:contain;flex:none}
+.name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.team.win{color:#fff;font-weight:800}
+
+/* ===== PART 2: LA HOOPS ANIMATION (under the scoreboard) ===== */
+#stage{position:relative;flex:1;min-height:0;overflow:hidden;background:#000;container-type:size}
+#c{position:absolute;left:0;top:0;width:100%;height:100%;cursor:pointer}
+#tx{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;font-family:'Archivo Black','Arial Black',Impact,sans-serif;color:#fff}
+.l{display:block;white-space:nowrap;line-height:1.18;opacity:0;font-size:calc(min(53cqw,150cqh)*.078)}
+#l1{letter-spacing:.05em;color:transparent;-webkit-text-stroke:2px #fff}
+#blk{position:absolute;left:28%;top:33%;width:min(53cqw,150cqh)}
+#logo{display:block;width:100%;margin-top:2.4cqh;opacity:0;transform-origin:left center;filter:drop-shadow(0 .5cqh 1.2cqh rgba(0,0,0,.5))}
+</style></head><body>
+
+<!-- SCOREBOARD -->
+<div id="ticker">
+  <div id="bar"><button id="prev" aria-label="Earlier games">‹</button><div id="board"><div class="note">Loading scores…</div></div><button id="next" aria-label="More games">›</button></div>
+</div>
+
+<!-- ANIMATION -->
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="tx"><div id="blk"><div class="l" id="l1">WHERE HER GAMES</div><div class="l" id="l2">BECOMES ART</div><img id="logo" alt="LA HOOPS" src="PASTE_YOUR_LOGO_DATA_URI_HERE"></div></div>
+</div>
+
+<!-- ============ SCRIPT 1: SCOREBOARD ============ -->
+<script>
+// 👇 Your API-Sports key (Australia, Turkey, EuroLeague + EuroCup)
+const API_KEY = "f7d8e46b357748cf93287bdfdada20b6";
+
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone; // visitor's own time zone
+const pad = (n) => String(n).padStart(2, "0");
+const shift = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
+const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; // visitor's local date
+const clock = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+let ncaaGames = [], intlGames = [], warnings = {};
+
+async function getJSON(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(res.status);
+  return res.json();
+}
+
+async function loadNCAA() {
+  try {
+    const sets = await Promise.all([-2, -1, 0, 1, 2].map((n) => getJSON(
+      "https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?groups=50&limit=400&dates=" +
+      dayKey(shift(n)).replace(/-/g, ""))));
+    const events = sets.flatMap((s) => s.events || []);
+    ncaaGames = [...new Map(events.map((e) => [e.id, e])).values()].map((e) => {
+      const comp = e.competitions[0], type = comp.status.type;
+      const side = (where) => {
+        const t = comp.competitors.find((c) => c.homeAway === where);
+        const rank = t.curatedRank?.current <= 25 ? `#${t.curatedRank.current} ` : "";
+        return { name: rank + t.team.shortDisplayName, logo: t.team.logo, score: t.score };
+      };
+      return { league: "NCAA D-I", start: e.date, state: type.state, status: type.shortDetail, away: side("away"), home: side("home") };
+    });
+    delete warnings.ncaa;
+  } catch { warnings.ncaa = "NCAA scores unavailable. Retrying."; }
+}
+
+// saved in the visitor's browser (and in memory, in case storage is blocked)
+const memory = {};
+function read(key) {
+  let stored;
+  try { stored = JSON.parse(localStorage.getItem(key)); } catch {}
+  return (stored?.at || 0) > (memory[key]?.at || 0) ? stored : memory[key];
+}
+function write(key, value) {
+  memory[key] = value;
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+// API-Sports free limit is 10 per minute: leave 7 seconds between requests
+const GAP = 7000;
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+async function waitTurn() {
+  for (;;) {
+    const wait = Math.max((read("api-last")?.at || 0) + GAP, read("api-pause")?.at || 0) - Date.now();
+    if (wait <= 0) break;
+    await sleep(wait);
+  }
+  write("api-last", { at: Date.now() });
+}
+
+const apiURL = (n) => `https://v1.basketball.api-sports.io/games?date=${dayKey(shift(n))}&timezone=${encodeURIComponent(ZONE)}`;
+const failed = {}; // when to try a failed date again
+
+// one request per date: today is renewed every 15 minutes, other days every 2 hours
+async function apiDay(n) {
+  const url = apiURL(n), isFresh = (v) => v && Date.now() - v.at < (n ? 120 : 15) * 60000;
+  let saved = read("v2 " + url);
+  if (isFresh(saved)) return saved;
+  if (failed[url] && Date.now() < failed[url].until) throw failed[url].error;
+  await waitTurn();
+  saved = read("v2 " + url); // another open tab may have fetched it while we waited
+  if (isFresh(saved)) return saved;
+  let wait = 2 * 60000; // connection problem: try again in 2 minutes
+  try {
+    const res = await fetch(url, { headers: { "x-apisports-key": API_KEY }, signal: AbortSignal.timeout(15000) });
+    const data = await res.json().catch(() => ({}));
+    const problem = Object.values(data.errors || {}).join(" ");
+    if (!res.ok || problem || !data.response) {
+      const details = problem + " " + Object.keys(data.errors || {}).join(" ");
+      if (res.status === 429 || /per minute|ratelimit|too many/i.test(details)) {
+        wait = 65000; // per-minute limit: pause all requests for about a minute
+        write("api-pause", { at: Date.now() + wait });
+      } else wait = /for the day/i.test(details) ? 60 * 60000 : 10 * 60000;
+      throw new Error(problem || "error " + res.status);
+    }
+    const games = data.response.flatMap(toGame);
+    const result = { at: Date.now(), games };
+    write("v2 " + url, result);
+    delete failed[url];
+    return result;
+  } catch (error) {
+    failed[url] = { until: Date.now() + wait, error };
+    throw error;
+  }
+}
+
+// keeps only the Australian, Turkish and European women's leagues
+function toGame(g) {
+  const country = g.country?.name || "", name = g.league?.name || "", women = /(\sW$|women|kadin)/i.test(name);
+  const league = country === "Australia" && /WNBL/i.test(name) ? "WNBL"
+    : /turkey|türkiye|turkiye/i.test(country) && women ? "TURKEY"
+    : /euro(league|cup)/i.test(name) && women ? (/eurocup/i.test(name) ? "EUROCUP WOMEN" : "EUROLEAGUE WOMEN") : null;
+  if (!league) return [];
+  const s = g.status.short, state = ["Q1","Q2","Q3","Q4","OT","BT","HT"].includes(s) ? "in" : s === "NS" ? "pre" : "post";
+  const side = (w) => ({ name: g.teams[w].name, logo: g.teams[w].logo, score: g.scores[w].total });
+  const status = state === "in" ? `${s} ${g.status.timer || ""}`.trim() : s === "FT" || s === "AOT" ? "Final" : g.status.long;
+  return [{ league, start: g.date, state, status, away: side("away"), home: side("home") }];
+}
+
+async function loadIntl() {
+  const days = {};
+  const publish = () => {
+    const found = Object.values(days).filter(Boolean);
+    if (!found.length) return;
+    intlGames = found.flatMap((d) => d.games);
+    draw();
+  };
+  [-1, 0, 1].forEach((n) => (days[n] = read("v2 " + apiURL(n)))); // show saved scores straight away
+  publish();
+  let problem;
+  for (const n of [0, -1, 1]) { // today first, one at a time
+    try { days[n] = await apiDay(n); }
+    catch (error) { problem = error.message; }
+    if (problem) warnings.intl = "International: " + problem;
+    publish();
+    if (problem) draw();
+  }
+  if (!problem) delete warnings.intl;
+  draw();
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function card(g) {
+  const box = el("div", "card" + (g.state === "in" ? " live" : "")), top = el("div", "top");
+  // start times are shown in the visitor's own time
+  const status = g.state === "pre" ? clock(new Date(g.start)) : (g.state === "in" ? "● " : "") + g.status;
+  top.append(el("span", "tag", g.league), el("span", "status", status));
+  box.append(top);
+  [[g.away, g.home], [g.home, g.away]].forEach(([t, other]) => {
+    const row = el("div", "team" + (g.state === "post" && +t.score > +other.score ? " win" : ""));
+    if (t.logo) { const img = el("img"); img.src = t.logo; img.alt = ""; row.append(img); }
+    row.append(el("span", "name", t.name), el("span", "", g.state === "pre" ? "-" : t.score ?? "-"));
+    box.append(row);
+  });
+  return box;
+}
+
+const board = document.getElementById("board");
+
+let touched = false; // once the visitor scrolls, stop jumping back to today
+["pointerdown", "wheel", "touchstart"].forEach((n) => board.addEventListener(n, () => (touched = true), { passive: true }));
+[["prev", -1], ["next", 1]].forEach(([id, way]) => {
+  document.getElementById(id).onclick = () => { touched = true; board.scrollBy({ left: way * board.clientWidth * 0.8, behavior: "smooth" }); };
+});
+
+function draw() {
+  const games = [...intlGames, ...ncaaGames];
+  const rank = { in: 0, pre: 1, post: 2 };
+  const keep = board.scrollLeft, items = [];
+  let today;
+  [[-1, "Yesterday"], [0, "Today"], [1, "Tomorrow"]].forEach(([n, label]) => {
+    const date = shift(n);
+    // Australia / Turkey / Europe first, then NCAA; live games first in each group
+    const list = games.filter((g) => dayKey(new Date(g.start)) === dayKey(date))
+      .sort((a, b) => (a.league === "NCAA D-I") - (b.league === "NCAA D-I") || rank[a.state] - rank[b.state] || new Date(a.start) - new Date(b.start));
+    const tile = el("div", "day", label);
+    tile.append(el("small", "", date.toLocaleDateString([], { day: "numeric", month: "short" })));
+    tile.title = `${ZONE.replace(/_/g, " ")} time`;
+    if (n === 0) today = tile;
+    items.push(tile);
+    if (n === 0) Object.values(warnings).forEach((w) => { const note = el("div", "note", w); note.title = w; items.push(note); });
+    items.push(...(list.length ? list.map(card) : [el("div", "note", "No games found")]));
+  });
+  board.replaceChildren(...items);
+  board.scrollLeft = touched ? keep : today.offsetLeft;
+}
+
+// NCAA and international refresh separately, so waiting for one never delays the other
+function every(minute, job) {
+  let busy = false;
+  const run = async () => {
+    if (busy) return;
+    busy = true;
+    try { await job(); } finally { busy = false; }
+  };
+  run();
+  setInterval(() => { if (!document.hidden) run(); }, minute * 60000);
+}
+every(1, () => loadNCAA().then(draw));
+every(1, loadIntl);
+</script>
+
+<!-- ============ SCRIPT 2: LA HOOPS ANIMATION ============ -->
+<script>
+(function(){
+var stage=document.getElementById('stage');
+var cv=document.getElementById('c'),ctx=cv.getContext('2d');
+var l1=document.getElementById('l1'),l2=document.getElementById('l2'),logo=document.getElementById('logo');
+function cl(x,a,b){return x<a?a:x>b?b:x}
+function lp(a,b,t){return a+(b-a)*t}
+function sm(a,b,x){x=cl((x-a)/(b-a),0,1);return x*x*(3-2*x)}
+function V(x,y,z){return{x:x,y:y,z:z}}
+function sb(a,b){return V(a.x-b.x,a.y-b.y,a.z-b.z)}
+function ad(a,b){return V(a.x+b.x,a.y+b.y,a.z+b.z)}
+function ml(a,k){return V(a.x*k,a.y*k,a.z*k)}
+function dt(a,b){return a.x*b.x+a.y*b.y+a.z*b.z}
+function cr(a,b){return V(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)}
+function nm(a){return ml(a,1/(Math.sqrt(dt(a,a))||1))}
+function lerpP(a,b,t){return V(lp(a.x,b.x,t),lp(a.y,b.y,t),lp(a.z,b.z,t))}
+function kf(t,k){var n=k.length;if(t<=k[0][0])return k[0][1];if(t>=k[n-1][0])return k[n-1][1];
+ var i=0;while(t>k[i+1][0])i++;
+ var p0=k[Math.max(i-1,0)][1],p1=k[i][1],p2=k[i+1][1],p3=k[Math.min(i+2,n-1)][1],u=(t-k[i][0])/(k[i+1][0]-k[i][0]);
+ return .5*(2*p1+(-p0+p2)*u+(2*p0-5*p1+4*p2-p3)*u*u+(-p0+3*p1-3*p2+p3)*u*u*u)}
+/* units = cm. x = toward hoop, y = up, z = toward viewer.
+   story time t is warped from real time. A REAL jump (up, peak, down, landing). At the end the camera
+   pulls back and reveals her FROZEN at the top of the shot: one knee up, BOTH hands in the air. */
+var RX=900,RY=305,BR=12,G=980,G2=520,TJ=4.5,TR=4.9,TFZ=5.0,UA=33,FA=33,SIL='#000';
+function vel(t){return 105*sm(.4,1.1,t)*(1-sm(4,4.7,t))}
+var tab=[0];for(var i=1;i<=1300;i++)tab[i]=tab[i-1]+vel((i-1)*.01)*.01;
+function px(t){t=cl(t,0,12.9);var f=t*100,k=Math.floor(f);return tab[k]+(tab[k+1]-tab[k])*(f-k)+40*sm(4.5,5.2,t)}
+function ik(sx,sy,tx,ty,l1,l2){var dx=tx-sx,dy=ty-sy,d=Math.sqrt(dx*dx+dy*dy)||1;d=cl(d,Math.abs(l1-l2)+1,l1+l2-.5);
+ var b=Math.atan2(dy,dx),A=Math.acos(cl((l1*l1+d*d-l2*l2)/(2*l1*d),-1,1)),a=b-A;
+ return{ex:sx+Math.cos(a)*l1,ey:sy+Math.sin(a)*l1,hx:sx+Math.cos(b)*d,hy:sy+Math.sin(b)*d}}
+/* arm = shoulder, elbow, wrist + palm direction (th = angle of palm normal vs forearm, null = palm faces the body) */
+function arm(S,T,th,cu,sd,zk,sp){
+ var e=ik(S.x,S.y,T.x,T.y,UA,FA),E=V(e.ex,e.ey,(S.z+T.z)/2+sd*3),Hh=V(e.hx,e.hy,T.z),
+ f=nm(V(Hh.x-E.x,Hh.y-E.y,0)),pn=V(f.x*Math.cos(th)-f.y*Math.sin(th),f.x*Math.sin(th)+f.y*Math.cos(th),0);
+ return{s:S,e:E,h:Hh,n:lerpP(pn,V(0,0,1),zk||0),cu:cu,sd:sd,sp:sp||.12}
+}
+/* HUMAN RUN CYCLE. u = 0..1 for one leg.
+   stance (45%): foot is planted, thigh sweeps back at ground speed (no skating)
+   swing (55%): Hermite curve, knee folds up and unfolds */
+function runLeg(u){
+ var S=.45,q,a,k,pit;
+ if(u<S){q=u/S;a=lp(.4,-.4,q);k=.12+.32*Math.sin(3.1416*q);pit=lp(.22,-.8,q*q)}
+ else{q=(u-S)/(1-S);var q2=q*q,q3=q2*q;
+  a=(2*q3-3*q2+1)*-.4+(q3-2*q2+q)*-.98+(-2*q3+3*q2)*.4+(q3-q2)*-.98;
+  k=.15+1.45*Math.sin(3.1416*Math.pow(q,.75));pit=lp(-.8,.22,sm(0,.9,q))}
+ return[a,k,pit]
+}
+
+/* ---------- body rig ---------- */
+function pose(t){
+ var amp=sm(0,.7,t-.4)*(1-sm(3.9,4.35,t)),X=px(t),u0=X/140,ph=u0*6.2832,uu0=((u0%1)+1)%1,cA=Math.cos(ph),
+ bp=1-sm(3.2,4.1,t),st=sm(.4,1,t)*(1-sm(3.6,4.2,t)),
+ w=sm(4,4.4,t),c=sm(4.1,4.5,t)-sm(4.5,4.65,t),
+ jt=sm(TJ,TJ+.1,t)*(1-sm(5.05,5.22,t)),              /* free knee goes up at take-off, comes down for landing */
+ land=sm(5.16,5.28,t)*(1-sm(5.28,5.8,t)),             /* knees absorb the landing */
+ /* REAL jump: up, peak (just before release), down. No floating. */
+ J=36*Math.sin(3.1416*cl((t-TJ)/.72,0,1))+4*amp*Math.max(0,Math.cos(12.566*(uu0-.475))),
+ bz=2.8*Math.cos(6.2832*(uu0-.225))*amp,yaw=.16*cA*amp,raw=[],rp=[],mx=0,j;
+ for(j=0;j<2;j++){
+  var rl=runLeg((uu0+j*.5)%1),ra=lp(rl[0],.55,st*.85),rk=lp(rl[1],1.15,st*.85),
+  /* ONE-LEG JUMP SHOT: leg 0 = plant leg (trails straight, toe pointed), leg 1 = free leg (knee up) */
+  sa=j?.1+.3*c+1.05*jt:.1+.2*c-.22*jt,
+  sk=j?.2+.7*c+.95*jt+.5*land:.2+.85*c-.1*jt+.45*land,
+  a=lp(ra,sa,w),k=lp(rk,sk,w),b=a-k,kx=45*Math.sin(a),ky=-45*Math.cos(a),
+  ax=kx+45*Math.sin(b),ay=ky-45*Math.cos(b);
+  mx=Math.max(mx,-ay);raw.push([kx,ky,ax,ay,a,b]);rp.push(rl[2]);
+ }
+ var hy=mx+7+J,legs=[];
+ for(j=0;j<2;j++){
+  var r=raw[j],sg=j?-1:1,hx=X+sg*9*Math.sin(yaw),hz=bz+sg*(9+13*st)*Math.cos(yaw),hj=hy+sg*.9*Math.sin(ph)*amp,
+  H0=V(hx,hj,hz),K=V(hx+r[0],hj+r[1],hz),A=V(hx+r[2],hj+r[3],hz),
+  air=cl((A.y-9)/30,0,1),
+  pit=lp(rp[j],(j&&jt>.5?-.55:-.95)*air+.22*cl((r[4]-.15)/.2,0,1)*(1-air),w);
+  legs.push({h:H0,m:V(lp(H0.x,K.x,.45),lp(H0.y,K.y,.45),hz),k:K,
+   c:V(lp(K.x,A.x,.3)-2.2*Math.cos(r[5]),lp(K.y,A.y,.3)-2.2*Math.sin(r[5]),hz),a:A,pit:pit});
+ }
+ var lean=lp(.04+.22*amp+.38*st+.025*Math.cos(12.566*(uu0-.225))*amp,.1+.08*c-.16*jt,w),tw=-.28*cA*amp*(1-w),
+ hipC=V(X,hy,bz),waist=V(X+24*Math.sin(lean),hy+24*Math.cos(lean),bz*.7),chest=V(X+52*Math.sin(lean),hy+52*Math.cos(lean),bz*.4);
+ function sh(s){return V(chest.x+s*17*Math.sin(tw),chest.y-3+s*1.3*Math.sin(ph)*amp,chest.z+s*17*Math.cos(tw))}
+ var sR=sh(1),sL=sh(-1),lk=.14*amp*(1-w)+.55*w*(1-sm(5.5,5.9,t)),cl_=Math.cos(lk),sl_=Math.sin(lk),
+ hd=V(chest.x+4+8*lean-4*jt,chest.y+25+.8*Math.cos(12.566*(uu0-.225))*amp,chest.z);
+ /* TWO-HAND DRIBBLE: the ball crosses over, right hand -> left hand -> right hand ... */
+ var uD=t*1.8,fr=uD%1,v=Math.abs(2*fr-1),by=BR+lp(72,36,st)*Math.pow(v,.9),cz2=Math.cos(3.1416*uD),
+ dr={x:X+22+lp(0,20,st)+lp(52,32,st)*(1-v),y:by,z:24*cz2},hdx=X+22+lp(0,20,st)+lp(30,18,st)*(1-v),
+ set={x:chest.x+24,y:chest.y+3,z:0},top={x:chest.x+24,y:chest.y+52,z:0},
+ g1=sm(3.95,4.45,t),rs=sm(4.45,4.88,t),
+ hb={x:lp(lp(dr.x,set.x,g1),top.x,rs),y:lp(lp(dr.y,set.y,g1),top.y,rs),z:lp(lp(dr.z,set.z,g1),top.z,rs)},Rr,Ll;
+ if(t<TR){
+  var wR=sm(-.15,.85,cz2),wL=sm(-.15,.85,-cz2),hy2=Math.max(by+19,lp(76,58,st)),
+  rdyR={x:sR.x+lp(32,18,st)+5*Math.sin(t*4),y:sR.y-lp(54,58,st)+3*Math.sin(t*3.3),z:sR.z+lp(8,16,st)},
+  rdyL={x:sL.x+lp(32,18,st)+5*Math.sin(t*5),y:sL.y-lp(54,58,st)+3*Math.sin(t*3.9+1),z:sL.z-lp(8,16,st)},
+  tR=lerpP(rdyR,V(hdx,hy2,24),wR),tL=lerpP(rdyL,V(hdx,hy2,-24),wL),
+  rt={x:lp(tR.x,hb.x-4,g1),y:lp(tR.y,hb.y-14,g1),z:lp(tR.z,9,g1)},
+  lt={x:lp(tL.x,hb.x,g1),y:lp(tL.y,hb.y-2,g1),z:lp(tL.z,-9,g1)};
+  Rr=arm(sR,rt,lp(-1.57,1.57,g1),lp(.3,.62,wR)*(1-g1)+.95*g1,1,0,lp(.14,.4,wR)*(1-g1)+.16*g1);
+  Ll=arm(sL,lt,-1.57*(1-g1),lp(.3,.62,wL)*(1-g1)+.95*g1,-1,(1-wL)*(1-g1)+g1,lp(.14,.4,wL)*(1-g1)+.16*g1);
+ }else{
+  /* after release: shooting hand holds the follow-through, the guide hand stays UP too (both hands in the air) */
+  var fl=sm(TR,TR+.14,t),d=sm(5.3,5.8,t),
+  rt2={x:chest.x+28+6*fl,y:chest.y+44+10*fl,z:9},lt2={x:lp(chest.x+22,sL.x+4,d),y:lp(chest.y+42,sL.y-26,d),z:lp(-9,-34,d)};
+  Rr=arm(sR,rt2,lp(1.57,-1.0,fl),lp(.95,1.35,fl),1,0,.16);Ll=arm(sL,lt2,0,lp(.9,.45,d),-1,1,.16);
+ }
+ return{X:X,J:J,legs:legs,hipC:hipC,hipL:legs[1].h,hipR:legs[0].h,waist:waist,chest:chest,sR:sR,sL:sL,hd:hd,
+  hr:V(hd.x-3*cl_-2*sl_,hd.y-3*sl_+2*cl_,hd.z),nose:V(hd.x+10*cl_,hd.y-.5+10*sl_,hd.z),
+  chin:V(hd.x+4*cl_+6.5*sl_,hd.y+4*sl_-6.5*cl_,hd.z),R:Rr,L:Ll,hb:hb,
+  anc:V(hd.x-8*cl_-3*sl_,hd.y-8*sl_+3*cl_,hd.z)};
+}
+/* HIGH-ARC SHOT: the ball rises ~95cm above the rim and then drops steeply (~45 degrees) straight through the net */
+var P0=pose(TR).hb,APEX=95,TF=(Math.sqrt(2*G*(RY+APEX-P0.y))+Math.sqrt(2*G*APEX))/G,TSW=TR+TF+.15,
+WARP=[[0,0],[4,4],[4.6,4.5],[5.6,5.2],[7,5.85],[7.8,TSW],[10.4,8.1]],
+VX=(RX-P0.x)/TF,VY=Math.sqrt(2*G*(RY+APEX-P0.y)),VE=(VY-G*TF)*.4,TFL=(VE+Math.sqrt(VE*VE+2*G2*(RY-BR)))/G2;
+function ballAt(t,s){
+ if(t<TR)return{x:s.hb.x,y:s.hb.y,z:s.hb.z,a:t*6};
+ var k=t-TR,d;
+ if(k<=TF)return{x:P0.x+VX*k,y:P0.y+VY*k-.5*G*k*k,z:P0.z*(1-k/TF),a:-k*12};
+ d=k-TF;
+ if(d<TFL)return{x:RX,y:RY+VE*d-.5*G2*d*d,z:0,a:-TF*12};
+ var b=d-TFL;return{x:RX+35*b,y:BR+40*Math.abs(Math.sin(b*7))*Math.exp(-b*2.2),z:0,a:-TF*12-b*8};
+}
+/* ---------- ponytail (verlet) ---------- */
+var tail=[],NT=7;
+function simTail(a,dt){
+ var i,k,p,q,dx,dy,dz,d;
+ if(!tail.length)for(i=0;i<NT;i++)tail.push({x:a.x-i*3,y:a.y-i,z:a.z,px:a.x-i*3,py:a.y-i,pz:a.z});
+ for(i=1;i<NT;i++){p=tail[i];dx=(p.x-p.px)*.93;dy=(p.y-p.py)*.93;dz=(p.z-p.pz)*.93;p.px=p.x;p.py=p.y;p.pz=p.z;p.x+=dx-90*dt*dt;p.y+=dy-420*dt*dt;p.z+=dz}
+ for(k=0;k<4;k++){tail[0].x=a.x;tail[0].y=a.y;tail[0].z=a.z;
+  for(i=1;i<NT;i++){p=tail[i];q=tail[i-1];dx=p.x-q.x;dy=p.y-q.y;dz=p.z-q.z;d=Math.sqrt(dx*dx+dy*dy+dz*dz)||1;p.x=q.x+dx/d*6;p.y=q.y+dy/d*6;p.z=q.z+dz/d*6}}
+}
+var tailF=null;
+function bakeTail(){var k,dt=1/60;tail=[];for(k=.3;k<=TFZ;k+=dt)simTail(pose(k).anc,dt);tailF=tail;tail=[]}
+bakeTail();
+/* ---------- camera ----------
+   1) first-person POV from her eyes while dribbling (both hands visible)
+   2) pull back out of her head to a full-body side view as she gathers
+   3) pure side view for the one-leg jump (whole body in frame)
+   4) as soon as she leaves the ground, cut in to the ball and follow it to the hoop,
+      then zoom out to the frozen final pose */
+var W=0,H=0,DPR=1,t0=0,raf=0,lastS=0,C,rr,uu,ff,Fp;
+var KA=[[.4,0],[3.7,0],[4.5,0],[4.9,.3],[5.5,.5],[6.9,.55],[8.1,-.05]],
+KR=[[.4,300],[3.7,300],[4.5,310],[4.9,190],[5.5,170],[6.9,190],[8.1,520]],
+KY=[[.4,100],[3.7,100],[4.5,105],[4.9,200],[5.5,235],[6.9,215],[8.1,150]],
+KF=[[.4,1],[3.7,1],[4.5,1],[4.9,2.0],[5.5,2.3],[6.9,2.1],[8.1,1.1]];
+function camera(t,s,bl){
+ var a=kf(t,KA),R=kf(t,KR),cy=kf(t,KY),F=kf(t,KF);
+ var tx=s.X+40,ty=105,f=sm(4.55,4.85,t),w5=sm(5.55,6.0,t),m=sm(TSW+.05,8.1,t),bp=1-sm(3.2,4.1,t);
+ tx=lp(tx,bl.x,f);ty=lp(ty,bl.y*.8+40,f);
+ tx=lp(tx,RX,w5);ty=lp(ty,cl(bl.y,240,330),w5);
+ tx=lp(tx,(s.X+RX)/2+40,m);ty=lp(ty,165,m);
+ var hh=1-sm(7.4,8.1,t),k=(t>TR+TF&&t<TSW)?Math.exp(-(t-TR-TF)*8)*4:0,
+ hx=(Math.sin(t*2.3)*1.8+Math.sin(t*5.1)*.8)*hh,hy=(Math.sin(t*1.9)*1.5+Math.sin(t*4.3)*.7)*hh+Math.sin(t*60)*k,
+ oP=V(tx+R*Math.sin(a)+hx,cy+hy,R*Math.cos(a)),oT=V(tx,ty,0),
+ pP=V(s.hd.x+10,s.hd.y+4,s.hd.z),pT=V(s.X+82,52,0);
+ return{p:lerpP(oP,pP,bp),t:lerpP(oT,pT,bp),F:lp(F,.8,bp),bp:bp,roll:.03*Math.sin(s.X/140*6.2832)*bp};
+}
+function setCam(m){
+ var T=m.t,dx=T.x-m.p.x,dy=T.y-m.p.y,dz=T.z-m.p.z,l=Math.sqrt(dx*dx+dy*dy+dz*dz);
+ ff={x:dx/l,y:dy/l,z:dz/l};var h=Math.sqrt(ff.x*ff.x+ff.z*ff.z);
+ rr={x:-ff.z/h,y:0,z:ff.x/h};uu={x:rr.y*ff.z-rr.z*ff.y,y:rr.z*ff.x-rr.x*ff.z,z:rr.x*ff.y-rr.y*ff.x};
+ C=m.p;Fp=Math.max(H,W*.56)*.95*m.F;ff.h=h;
+}
+function cs(p){var x=p.x-C.x,y=p.y-C.y,z=p.z-C.z;return{x:x*rr.x+y*rr.y+z*rr.z,y:x*uu.x+y*uu.y+z*uu.z,z:x*ff.x+y*ff.y+z*ff.z}}
+function sc(c){var s=Fp/c.z;return{x:W/2+c.x*s,y:H/2-c.y*s,s:s}}
+function cz(A,B){var t=(10-A.z)/(B.z-A.z);return{x:A.x+(B.x-A.x)*t,y:A.y+(B.y-A.y)*t,z:10}}
+function line(a,b){var A=cs(a),B=cs(b);if(A.z<10&&B.z<10)return;if(A.z<10)A=cz(A,B);else if(B.z<10)B=cz(B,A);
+ var p=sc(A),q=sc(B);ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y)}
+/* ---------- drawing ---------- */
+var parts=[],soles=[];
+/* segments are clipped at the camera's near plane, so forearms still draw in first-person view */
+function clipSeg(a,b,ra,rb,out){
+ var A=cs(a),B=cs(b),t,N=24;
+ if(A.z<N&&B.z<N)return;
+ if(A.z<N){t=(N-A.z)/(B.z-A.z);A={x:A.x+(B.x-A.x)*t,y:A.y+(B.y-A.y)*t,z:N};ra+=(rb-ra)*t}
+ else if(B.z<N){t=(N-B.z)/(A.z-B.z);B={x:B.x+(A.x-B.x)*t,y:B.y+(A.y-B.y)*t,z:N};rb+=(ra-rb)*t}
+ var p=sc(A),q=sc(B);out.push({x1:p.x,y1:p.y,x2:q.x,y2:q.y,r1:ra*p.s,r2:rb*q.s})
+}
+function add(a,b,ra,rb){clipSeg(a,b,ra,rb,parts)}
+function addSole(a,b,r){clipSeg(a,b,r,r,soles)}
+function circ(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,6.2832);ctx.fill()}
+function capd(p){
+ var dx=p.x2-p.x1,dy=p.y2-p.y1,d=Math.sqrt(dx*dx+dy*dy)||1,nx=-dy/d,ny=dx/d;
+ ctx.beginPath();ctx.moveTo(p.x1+nx*p.r1,p.y1+ny*p.r1);ctx.lineTo(p.x2+nx*p.r2,p.y2+ny*p.r2);
+ ctx.lineTo(p.x2-nx*p.r2,p.y2-ny*p.r2);ctx.lineTo(p.x1-nx*p.r1,p.y1-ny*p.r1);ctx.closePath();ctx.fill();
+ circ(p.x1,p.y1,p.r1);circ(p.x2,p.y2,p.r2);
+}
+/* orange basketball */
+function drawBall(p){
+ var R=p.r,g;ctx.save();ctx.translate(p.x1,p.y1);ctx.rotate(p.a);
+ g=ctx.createRadialGradient(-R*.35,-R*.35,R*.1,0,0,R);g.addColorStop(0,'#f5a04e');g.addColorStop(.6,'#e2701b');g.addColorStop(1,'#b84e0c');
+ ctx.beginPath();ctx.arc(0,0,R,0,6.2832);ctx.fillStyle=g;ctx.fill();
+ ctx.strokeStyle='#7a3508';ctx.lineWidth=Math.max(1,R*.06);ctx.stroke();ctx.clip();
+ ctx.strokeStyle='#2b1408';ctx.lineWidth=Math.max(1,R*.1);ctx.beginPath();
+ ctx.moveTo(-R,0);ctx.lineTo(R,0);ctx.moveTo(0,-R);ctx.lineTo(0,R);ctx.stroke();
+ ctx.beginPath();ctx.arc(-R*1.45,0,R,-.9,.9);ctx.stroke();ctx.beginPath();ctx.arc(R*1.45,0,R,3.14-.9,3.14+.9);ctx.stroke();
+ ctx.restore();
+}
+/* natural slim hand: wrist, palm, knuckle line, 4 thin 3-joint fingers (neighbours touch), thumb */
+function hand(A){
+ var w=A.h,f=nm(sb(A.h,A.e)),nv=nm(sb(A.n,ml(f,dt(A.n,f)))),s=cr(f,nv),pb=ad(w,ml(f,7)),cu=A.cu,sd=A.sd,i,b,L,p1,p2,p3,d1,d2,d3,t0,t1,t2,fan;
+ add(w,pb,2.5,3.5);
+ add(ad(pb,ml(s,-3.4)),ad(pb,ml(s,3.4)),1.75,1.75);
+ for(i=0;i<4;i++){
+  L=[3.9,4.4,4.1,3.2][i];fan=(i-1.5)*A.sp;
+  b=ad(pb,ml(s,(i-1.5)*2.5));
+  d1=nm(ad(ad(ml(f,Math.cos(cu*.35)),ml(nv,Math.sin(cu*.35))),ml(s,Math.sin(fan))));
+  d2=nm(ad(ad(ml(f,Math.cos(cu*.85)),ml(nv,Math.sin(cu*.85))),ml(s,Math.sin(fan)*1.2)));
+  d3=nm(ad(ad(ml(f,Math.cos(cu*1.3)),ml(nv,Math.sin(cu*1.3))),ml(s,Math.sin(fan)*1.3)));
+  p1=ad(b,ml(d1,L));p2=ad(p1,ml(d2,L*.62));p3=ad(p2,ml(d3,L*.46));
+  add(b,p1,1.32,1.22);add(p1,p2,1.22,1.12);add(p2,p3,1.12,1.02);
+ }
+ t0=ad(ad(w,ml(f,2.4)),ml(s,sd*2.8));
+ t1=ad(t0,ml(nm(ad(ad(ml(f,.7),ml(s,sd*.6)),ml(nv,.3*cu))),3.8));
+ t2=ad(t1,ml(nm(ad(ad(ml(f,.6),ml(s,sd*.3)),ml(nv,.7))),3));
+ add(t0,t1,1.55,1.3);add(t1,t2,1.3,1.05);
+}
+/* a real sneaker: ankle collar, heel, midfoot, rounded toe box, thin white sole */
+function shoe(L){
+ var A=L.a,fd=V(Math.cos(L.pit),Math.sin(L.pit),0),fn=V(-Math.sin(L.pit),Math.cos(L.pit),0);
+ function P(a,b){return V(A.x+fd.x*a+fn.x*b,A.y+fd.y*a+fn.y*b,A.z)}
+ add(P(0,1.8),P(-3.5,-1),3.7,4.4);
+ add(P(-5,-1),P(6,-2),4.4,4.4);
+ add(P(6,-2),P(16.5,-3),4.4,3.3);
+ add(P(18.5,-3.2),P(18.5,-3.2),2.8,2.8);
+ addSole(P(-7,-5.4),P(20,-5.4),1.4);
+}
+function paint(col,solesToo){
+ var i;ctx.fillStyle=col;for(i=0;i<parts.length;i++)capd(parts[i]);
+ if(solesToo){ctx.fillStyle=col;for(i=0;i<soles.length;i++)capd(soles[i])}
+ parts=[];soles=[];
+}
+function fig(s,bl,bp){
+ var ga=ctx.globalAlpha,ba=cl((.7-bp)/.3,0,1),j,L,i,B,q;
+ parts=[];soles=[];
+ /* body (hidden while we are looking through her eyes, fades in as the camera leaves her head) */
+ if(ba>0){
+  for(j=0;j<2;j++){L=s.legs[j];
+   add(L.h,L.m,9,8.5);add(L.m,L.k,8.8,5.6);add(L.k,L.c,5.6,6.6);add(L.c,L.a,6.6,3.4);shoe(L)}
+  add(s.hipL,s.hipR,8,8);add(s.hipC,s.waist,9.5,8.5);add(s.waist,s.chest,8.5,10.5);
+  add(s.sL,s.sR,5.2,5.2);add(s.sL,s.sL,5.2,5.2);add(s.sR,s.sR,5.2,5.2);
+  add(s.chest,s.hd,4.2,3.6);add(s.hd,s.hd,10,10);add(s.chin,s.chin,5,5);add(s.nose,s.nose,1.8,1.8);add(s.hr,s.hr,8.6,8.6);
+  for(i=1;i<NT;i++)add(tail[i-1],tail[i],4.4-.6*i,4-.6*i);
+  ctx.globalAlpha=ga*ba;paint(SIL,true);ctx.globalAlpha=ga;
+ }
+ B=cs(bl);
+ if(B.z>20){q=sc(B);drawBall({x1:q.x,y1:q.y,r:BR*q.s,a:bl.a})}
+ /* both arms + both hands: always visible, drawn over the ball */
+ [s.L,s.R].forEach(function(A){add(A.s,A.e,4.9,3.9);add(A.e,A.h,3.9,2.6);hand(A)});
+ paint(SIL,false);
+}
+function hoop(tt,pass){
+ var i,k,s,c=cs(V(RX,RY,0));if(c.z<20)return;s=sc(c).s;
+ var tau=tt-TR,bu=tau>TF-.05&&tau<TF+.5?Math.sin(3.1416*(tau-TF+.05)/.55):0,
+ swy=tau>TF?Math.sin((tau-TF)*13)*Math.exp(-(tau-TF)*1.8)*7:0,N=14,top=[],bot=[];
+ for(i=0;i<N;i++){var an=i/N*6.2832;top.push(V(RX+23*Math.cos(an),RY,23*Math.sin(an)));
+  bot.push(V(RX+(11+10*bu)*Math.cos(an+.3)+swy,RY-42-8*bu,(11+10*bu)*Math.sin(an+.3)+swy*.5))}
+ function fr(a,b){return pass===1?(a.z+b.z>=0):(a.z+b.z<0)}
+ if(pass===0){
+  ctx.fillStyle='#161616';
+  var bb=[V(945,272,-90),V(945,272,90),V(945,380,90),V(945,380,-90)].map(cs);
+  if(bb.every(function(c){return c.z>15})){ctx.globalAlpha=.9;ctx.beginPath();bb.forEach(function(c,i){var p=sc(c);i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)});ctx.closePath();ctx.fill();ctx.globalAlpha=1;
+   ctx.strokeStyle='#555';ctx.lineWidth=2*s;ctx.stroke()}
+  ctx.fillStyle='#0d0d0d';
+  [[V(1035,0,0),V(1035,335,0),7,7],[V(1035,335,0),V(945,330,0),5,5],[V(923,RY,0),V(945,RY-3,0),3,3]].forEach(function(l){
+   var A=cs(l[0]),B=cs(l[1]);if(A.z<15||B.z<15)return;var a=sc(A),b=sc(B);capd({x1:a.x,y1:a.y,x2:b.x,y2:b.y,r1:l[2]*a.s,r2:l[3]*b.s})});
+ }
+ /* net strands (only the half that belongs to this pass) */
+ ctx.strokeStyle='rgba(240,240,240,.85)';ctx.lineWidth=Math.max(1,.55*s);ctx.beginPath();
+ for(i=0;i<N;i++){
+  if(fr(top[i],bot[i]))line(top[i],bot[i]);
+  if(fr(top[i],bot[(i+1)%N]))line(top[i],bot[(i+1)%N]);
+ }
+ for(k=1;k<3;k++)for(i=0;i<N;i++){
+  var p=lerpP(top[i],bot[i],k/3),q=lerpP(top[(i+1)%N],bot[(i+1)%N],k/3);
+  if(fr(p,q))line(p,q);
+ }
+ ctx.stroke();
+ /* rim: back half in pass 0, front half in pass 1 */
+ ctx.strokeStyle='#0a0a0a';ctx.lineWidth=3.4*s;ctx.beginPath();
+ for(i=0;i<N;i++){var a2=top[i],b2=top[(i+1)%N];if(fr(a2,b2))line(a2,b2)}
+ ctx.stroke();
+}
+/* ---------- basketball court floor (hoop end of a real court, white lines) ---------- */
+function arcL(cx,r,a0,a1){var n=40,i,p,q;for(i=0;i<n;i++){p=a0+(a1-a0)*i/n;q=a0+(a1-a0)*(i+1)/n;
+ line(V(cx+r*Math.cos(p),0,r*Math.sin(p)),V(cx+r*Math.cos(q),0,r*Math.sin(q)))}}
+function floorBg(px0){
+ var yh=H/2+Fp*ff.y/ff.h,g=ctx.createLinearGradient(0,Math.min(0,yh-H),0,yh),i;
+ g.addColorStop(0,'#4c4c4c');g.addColorStop(1,'#9a9a9a');ctx.fillStyle=g;ctx.fillRect(-W,-2*H,3*W,yh+2*H+1);
+ /* floor always covers the whole screen (also when the camera looks steeply down in first-person view) */
+ var y0=Math.max(yh,-.5*H),f=ctx.createLinearGradient(0,y0,0,Math.max(y0+H*.8,H*1.1));f.addColorStop(0,'#b88d5e');f.addColorStop(1,'#5a3f22');
+ ctx.fillStyle=f;ctx.fillRect(-2*W,Math.max(yh,-5*H),5*W,9*H);
+ var c=cs(V(px0,0,0)),lw=c.z>30?Math.max(2,4.5*Fp/c.z):2;
+ ctx.lineCap='round';
+ ctx.strokeStyle='rgba(60,38,16,.18)';ctx.lineWidth=1;ctx.beginPath();           /* wood planks */
+ for(i=-18;i<=18;i++)line(V(-1600,0,i*40+20),V(1060,0,i*40+20));
+ ctx.stroke();
+ ctx.strokeStyle='rgba(255,255,255,.92)';ctx.lineWidth=lw;ctx.beginPath();        /* court lines */
+ line(V(1060,0,-750),V(1060,0,750));line(V(-1600,0,-750),V(1060,0,-750));line(V(-1600,0,750),V(1060,0,750));
+ line(V(-350,0,-750),V(-350,0,750));arcL(-350,180,0,6.2832);
+ line(V(1060,0,-245),V(480,0,-245));line(V(1060,0,245),V(480,0,245));line(V(480,0,-245),V(480,0,245));
+ arcL(480,180,1.5708,4.7124);
+ line(V(1060,0,-660),V(758,0,-660));line(V(1060,0,660),V(758,0,660));arcL(900,675,1.8,4.48);
+ arcL(900,125,1.5708,4.7124);
+ ctx.stroke();
+}
+function shadow(s,bl){
+ var i,pts=[],ok=true,hs=cl(s.J/40,0,1),r=lp(1,.65,hs);
+ for(i=0;i<16;i++){var c=cs(V(s.X+45*r*Math.cos(i*.3927),0,26*r*Math.sin(i*.3927)));if(c.z<15){ok=false;break}pts.push(sc(c))}
+ if(!ok)return;ctx.fillStyle='#000';ctx.beginPath();pts.forEach(function(p,i){i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)});ctx.fill();
+ var c=cs(V(bl.x,0,bl.z));if(c.z>15){var p=sc(c),h=Math.max(0,1-bl.y/300);ctx.fillStyle='#000';ctx.beginPath();ctx.ellipse(p.x,p.y,BR*p.s,BR*p.s*.4,0,0,6.2832);ctx.fill()}
+}
+/* ---------- main loop ---------- */
+var TT=[11.2,12.5,13.9];   /* real seconds: text, text, logo appear one by one */
+/* the animation now fits the stage (the area under the scoreboard), not the whole window */
+function resize(){DPR=Math.min(window.devicePixelRatio||1,2);W=stage.clientWidth||800;H=stage.clientHeight||450;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR)}
+function frame(now){
+ var tr=(now-t0)/1000,t=kf(tr,WARP),frz=t>=TSW,tb=Math.min(t,TSW);
+ ctx.setTransform(DPR,0,0,DPR,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+ var Lt=sm(.4,.9,t);
+ if(Lt>0){
+  /* pose time: real time until the camera has left her, then the FROZEN top-of-the-shot pose for the final reveal */
+  var tp=frz?TFZ:t,s=pose(tp),bl=ballAt(tb,s),cm=camera(t,s,bl);setCam(cm);
+  if(frz)tail=tailF;else simTail(s.anc,cl(t-lastS,.004,.033));
+  ctx.save();ctx.globalAlpha=Lt;ctx.translate(W/2,H/2);ctx.rotate(cm.roll);ctx.scale(1.08,1.08);ctx.translate(-W/2,-H/2);
+  floorBg(s.X);shadow(s,bl);hoop(tb,0);fig(s,bl,cm.bp);hoop(tb,1);ctx.restore();
+  var vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.3,W/2,H/2,Math.max(W,H)*.75);
+  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.5)');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+  ctx.globalAlpha=.35*sm(10.7,12.2,tr);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+  var fa=tr>=7.8?Math.max(0,1-(tr-7.8)/.45):0;if(fa>0){ctx.globalAlpha=.6*fa*fa;ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H)}ctx.globalAlpha=1;
+ }
+ lastS=t;
+ var o1=sm(TT[0],TT[0]+1.5,tr),o2=sm(TT[1],TT[1]+1.5,tr),o3=sm(TT[2],TT[2]+1.7,tr);
+ l1.style.opacity=o1;l1.style.transform='translateY('+(1-o1)*18+'px)';
+ l2.style.opacity=o2;l2.style.transform='translateY('+(1-o2)*18+'px)';
+ logo.style.opacity=o3;logo.style.transform='scale('+(1.06-.06*o3)+')';
+ if(tr<19)raf=requestAnimationFrame(frame);else raf=0;
+}
+function start(){cancelAnimationFrame(raf);tail=[];lastS=0;resize();t0=performance.now();raf=requestAnimationFrame(frame)}
+window.addEventListener('resize',function(){resize()});
+cv.addEventListener('click',start);
+start();
+})();
+</script>
+</body></html>
